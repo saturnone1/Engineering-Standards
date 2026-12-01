@@ -1,0 +1,92 @@
+name: Engineering policy
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        description: Public repository build profile used for change classification
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Inspect candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Report changes that affect verification
+        shell: bash
+        env:
+          POLICY_PROFILE: ${{ inputs.profile }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          profile_paths = {
+              "standards": (("README.md",), ()),
+              "windows-dotnet-node": (
+                  ("Directory.Build.props", "global.json", "sidecar/package.json",
+                   "sidecar/package-lock.json"),
+                  ("contracts/", "scripts/", "tests/"),
+              ),
+              "mixed-native-dotnet": (
+                  ("CMakeLists.txt", "CMakePresets.json", "build.ps1", "build.sh",
+                   "global.json"),
+                  ("cmake/", "definitions/", "docker/", "tests/", "tools/"),
+              ),
+          }
+          exact, prefixes = profile_paths[os.environ["POLICY_PROFILE"]]
+          if os.environ["GITHUB_EVENT_NAME"] != "pull_request":
+              raise SystemExit("Run this policy from a pull_request workflow.")
+          subprocess.run(["git", "rev-parse", "--verify", "HEAD^2"],
+                         check=True, stdout=subprocess.DEVNULL)
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD", "--"]
+          )
+          paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
+          workflow_count = sum(path.startswith((".github/workflows/", ".github/actions/"))
+                               for path in paths)
+          policy_count = sum(path in ("AGENTS.md", "CODEOWNERS", ".github/CODEOWNERS",
+                                      "docs/CODEOWNERS")
+                             or path.startswith(".github/actionlint.") for path in paths)
+          verification_count = sum(path in exact or path.startswith(prefixes) for path in paths)
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write("### Engineering policy observation\n\n")
+              summary.write(f"Profile: {os.environ['POLICY_PROFILE']}\n\n")
+              summary.write("| Changed paths | Count |\n| --- | ---: |\n")
+              for label, count in (
+                  ("Workflows and local actions", workflow_count),
+                  ("Agent, ownership and lint policy", policy_count),
+                  ("Build, test and contract inputs", verification_count),
+              ):
+                  summary.write(f"| {label} | {count} |\n")
+              if workflow_count or policy_count or verification_count:
+                  summary.write("\nReview the diff and confirm that verification still covers "
+                                "the same behavior. Include a reason for any intentionally removed check.\n")
+              else:
+                  summary.write("\nNo changes matched the verification paths in this profile.\n")
+          PY
+
+      - name: Validate GitHub Actions workflows
+        shell: bash
+        run: |
+          release=1.7.12
+          archive="actionlint_${release}_linux_amd64.tar.gz"
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          curl --fail --silent --show-error --location --retry 3 --max-time 45 \
+            --output "$workdir/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v$release/$archive"
+          (cd "$workdir" && echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check)
+          tar -xzf "$workdir/$archive" -C "$workdir" actionlint
+          "$workdir/actionlint" -no-color -shellcheck= -pyflakes=

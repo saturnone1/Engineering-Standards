@@ -1,0 +1,14 @@
+name: Engineering Standards CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    name: Policy Observation
+    uses: ./.github/workflows/policy-observation.yml
+    with:
+      profile: standards
