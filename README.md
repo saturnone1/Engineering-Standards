@@ -15,3 +15,13 @@ Use this from an unconditional `pull_request` workflow with `contents: read` and
 | `standards` | This repository's documentation |
 
 Keep the repository's existing required build and test checks. During rollout, the observation check is advisory for merging. A caller PR can edit or omit its workflow, so this check cannot enforce independent review of changes to CI. Use the hosted runner for this check and keep any site-specific SDK, network addresses, exceptions and credentials in the authorized internal environment.
+
+## Review and rollout
+
+Open a pull request for a workflow reference update. Confirm the existing required
+checks and the new observation both run against the candidate. Read the observation
+job summary for the profile and review counts before merging.
+
+To roll back an adoption, remove the caller in a pull request, then remove the old
+workflow reference from the repository's Actions allowlist when the caller is gone.
+When upgrading instead, allow the old and new references during the transition.
